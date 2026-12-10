@@ -3,11 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 )
+
+const mysqlErrDupEntry uint16 = 1062
 
 // MySQLStore 基于 Go 标准库 database/sql 实现 MessageStore。
 type MySQLStore struct {
@@ -31,4 +34,29 @@ func NewMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
 	}
 
 	return &MySQLStore{db: db}, nil
+}
+
+// SaveMessage 幂等写入消息：首次成功返回 (seq, false, nil)；命中 1062 唯一键冲突时查回原 seq 并返回 (seq, true, nil)。
+func (s *MySQLStore) SaveMessage(ctx context.Context, msg Message) (int64, bool, error) {
+	const insertSQL = `INSERT INTO messages (msg_id, from_user, to_user, content) VALUES (?, ?, ?, ?)`
+	res, err := s.db.ExecContext(ctx, insertSQL, msg.MsgID, msg.From, msg.To, msg.Content)
+	if err == nil {
+		seq, idErr := res.LastInsertId()
+		if idErr != nil {
+			return 0, false, fmt.Errorf("read last insert id: %w", idErr)
+		}
+		return seq, false, nil
+	}
+
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) || mysqlErr.Number != mysqlErrDupEntry {
+		return 0, false, fmt.Errorf("insert message: %w", err)
+	}
+
+	const selectSeqSQL = `SELECT id FROM messages WHERE msg_id = ?`
+	var seq int64
+	if qErr := s.db.QueryRowContext(ctx, selectSeqSQL, msg.MsgID).Scan(&seq); qErr != nil {
+		return 0, false, fmt.Errorf("query existing seq for msg_id=%s: %w", msg.MsgID, qErr)
+	}
+	return seq, true, nil
 }
