@@ -38,6 +38,11 @@ func NewMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
 	return &MySQLStore{db: db}, nil
 }
 
+// Close 关闭底层数据库连接池，释放连接与后台协程。
+func (s *MySQLStore) Close() error {
+	return s.db.Close()
+}
+
 // SaveMessage 幂等写入消息：首次成功返回 (seq, false, nil)；命中 1062 唯一键冲突时查回原 seq 并返回 (seq, true, nil)。
 func (s *MySQLStore) SaveMessage(ctx context.Context, msg Message) (int64, bool, error) {
 	const insertSQL = `INSERT INTO messages (msg_id, from_user, to_user, content) VALUES (?, ?, ?, ?)`
