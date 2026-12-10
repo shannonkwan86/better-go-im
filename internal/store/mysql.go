@@ -17,6 +17,8 @@ type MySQLStore struct {
 	db *sql.DB
 }
 
+var _ MessageStore = (*MySQLStore)(nil)
+
 // NewMySQLStore 初始化 MySQL 连接池并执行一次探活，确保启动阶段快速暴露配置或网络问题。
 func NewMySQLStore(ctx context.Context, dsn string) (*MySQLStore, error) {
 	db, err := sql.Open("mysql", dsn)
@@ -59,4 +61,33 @@ func (s *MySQLStore) SaveMessage(ctx context.Context, msg Message) (int64, bool,
 		return 0, false, fmt.Errorf("query existing seq for msg_id=%s: %w", msg.MsgID, qErr)
 	}
 	return seq, true, nil
+}
+
+// ListOfflineMessages 基于联合索引 (to_user, id) 按游标升序拉取离线消息。
+func (s *MySQLStore) ListOfflineMessages(ctx context.Context, toUser string, afterSeq int64, limit int) ([]Message, error) {
+	const querySQL = `
+		SELECT id, msg_id, from_user, to_user, content, created_at
+		FROM messages
+		WHERE to_user = ? AND id > ?
+		ORDER BY id ASC
+		LIMIT ?`
+
+	rows, err := s.db.QueryContext(ctx, querySQL, toUser, afterSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query offline messages: %w", err)
+	}
+	defer rows.Close()
+
+	msgs := make([]Message, 0, limit)
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Seq, &m.MsgID, &m.From, &m.To, &m.Content, &m.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan message: %w", err)
+		}
+		msgs = append(msgs, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate messages: %w", err)
+	}
+	return msgs, nil
 }
