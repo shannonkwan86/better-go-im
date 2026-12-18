@@ -36,20 +36,20 @@ func TestMySQLStore_SaveMessage_Idempotent1062(t *testing.T) {
 	msgID := fmt.Sprintf("test-dup-%d", time.Now().UnixNano())
 	msg := Message{MsgID: msgID, From: "alice", To: "bob-dup", Content: "hello once"}
 
-	seq1, dup1, err := st.SaveMessage(ctx, msg)
+	first, dup1, err := st.SaveMessage(ctx, msg)
 	if err != nil {
 		t.Fatalf("first SaveMessage failed: %v", err)
 	}
-	if seq1 <= 0 || dup1 {
-		t.Fatalf("first SaveMessage got (seq=%d, dup=%v), want (seq>0, false)", seq1, dup1)
+	if first.Seq <= 0 || dup1 {
+		t.Fatalf("first SaveMessage got (seq=%d, dup=%v), want (seq>0, false)", first.Seq, dup1)
 	}
 
-	seq2, dup2, err := st.SaveMessage(ctx, msg)
+	retry, dup2, err := st.SaveMessage(ctx, msg)
 	if err != nil {
 		t.Fatalf("second SaveMessage failed: %v", err)
 	}
-	if seq2 != seq1 || !dup2 {
-		t.Fatalf("second SaveMessage got (seq=%d, dup=%v), want (seq=%d, true)", seq2, dup2, seq1)
+	if retry != first || !dup2 {
+		t.Fatalf("second SaveMessage got (seq=%d, dup=%v), want (seq=%d, true)", retry.Seq, dup2, first.Seq)
 	}
 }
 
@@ -63,11 +63,11 @@ func TestMySQLStore_SaveMessage_Concurrent100SameMsgID(t *testing.T) {
 
 	start := make(chan struct{})
 	var (
-		wg          sync.WaitGroup
-		firstCount  atomic.Int64
-		dupCount    atomic.Int64
-		seqs        = make([]int64, workers)
-		errs        = make([]error, workers)
+		wg         sync.WaitGroup
+		firstCount atomic.Int64
+		dupCount   atomic.Int64
+		seqs       = make([]int64, workers)
+		errs       = make([]error, workers)
 	)
 
 	for i := 0; i < workers; i++ {
@@ -75,8 +75,8 @@ func TestMySQLStore_SaveMessage_Concurrent100SameMsgID(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			seq, dup, err := st.SaveMessage(ctx, msg)
-			seqs[idx] = seq
+			saved, dup, err := st.SaveMessage(ctx, msg)
+			seqs[idx] = saved.Seq
 			errs[idx] = err
 			if err == nil {
 				if dup {
@@ -114,7 +114,7 @@ func TestMySQLStore_ListOfflineMessages_CursorPagination(t *testing.T) {
 	toUser := fmt.Sprintf("bob-page-%d", time.Now().UnixNano())
 	wantSeqs := make([]int64, 0, 5)
 	for i := 1; i <= 5; i++ {
-		seq, dup, err := st.SaveMessage(ctx, Message{
+		saved, dup, err := st.SaveMessage(ctx, Message{
 			MsgID:   fmt.Sprintf("%s-m-%d", toUser, i),
 			From:    "alice",
 			To:      toUser,
@@ -123,7 +123,7 @@ func TestMySQLStore_ListOfflineMessages_CursorPagination(t *testing.T) {
 		if err != nil || dup {
 			t.Fatalf("seed message %d failed: dup=%v err=%v", i, dup, err)
 		}
-		wantSeqs = append(wantSeqs, seq)
+		wantSeqs = append(wantSeqs, saved.Seq)
 	}
 
 	var (

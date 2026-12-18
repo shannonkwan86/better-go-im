@@ -43,38 +43,75 @@ func (s *MySQLStore) Close() error {
 	return s.db.Close()
 }
 
-// SaveMessage 幂等写入消息：首次成功返回 (seq, false, nil)；命中 1062 唯一键冲突时查回原 seq 并返回 (seq, true, nil)。
-func (s *MySQLStore) SaveMessage(ctx context.Context, msg Message) (int64, bool, error) {
-	const insertSQL = `INSERT INTO messages (msg_id, from_user, to_user, content) VALUES (?, ?, ?, ?)`
-	res, err := s.db.ExecContext(ctx, insertSQL, msg.MsgID, msg.From, msg.To, msg.Content)
-	if err == nil {
-		seq, idErr := res.LastInsertId()
-		if idErr != nil {
-			return 0, false, fmt.Errorf("read last insert id: %w", idErr)
+// SaveMessage 在同一事务内推进版本并写入消息，提交前始终持有收件人版本行锁。
+func (s *MySQLStore) SaveMessage(ctx context.Context, msg Message) (SavedMessage, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SavedMessage{}, false, fmt.Errorf("begin save: %w", err)
+	}
+	defer tx.Rollback() // 兜底。正常路径显式提交或回滚。
+
+	seq, err := nextInboxSeq(ctx, tx, msg.To)
+	if err != nil {
+		return SavedMessage{}, false, errors.Join(err, tx.Rollback())
+	}
+
+	const insert = `INSERT INTO messages (msg_id, from_user, to_user, inbox_seq, content)
+		VALUES (?, ?, ?, ?, ?)`
+	_, err = tx.ExecContext(ctx, insert, msg.MsgID, msg.From, msg.To, seq, msg.Content)
+	if err != nil {
+		// 1062 只撤销失败的 INSERT。先撤销发号、释放连接，再从主库查重。
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return SavedMessage{}, false, fmt.Errorf("save: %w; rollback: %w", err, rollbackErr)
 		}
-		return seq, false, nil
+		var duplicate *mysql.MySQLError
+		if !errors.As(err, &duplicate) || duplicate.Number != mysqlErrDupEntry {
+			return SavedMessage{}, false, fmt.Errorf("save message: %w", err)
+		}
+		return s.lookupDuplicate(ctx, msg, err)
 	}
 
-	var mysqlErr *mysql.MySQLError
-	if !errors.As(err, &mysqlErr) || mysqlErr.Number != mysqlErrDupEntry {
-		return 0, false, fmt.Errorf("insert message: %w", err)
+	if err := tx.Commit(); err != nil {
+		return SavedMessage{}, false, fmt.Errorf("commit message (outcome unknown): %w", err)
 	}
-
-	const selectSeqSQL = `SELECT id FROM messages WHERE msg_id = ?`
-	var seq int64
-	if qErr := s.db.QueryRowContext(ctx, selectSeqSQL, msg.MsgID).Scan(&seq); qErr != nil {
-		return 0, false, fmt.Errorf("query existing seq for msg_id=%s: %w", msg.MsgID, qErr)
-	}
-	return seq, true, nil
+	return SavedMessage{Seq: seq, To: msg.To, Content: msg.Content}, false, nil
 }
 
-// ListOfflineMessages 基于联合索引 (to_user, id) 按游标升序拉取离线消息。
+// nextInboxSeq 首次从 1 开始，后续递增。事务可读到自己刚写入的值。
+func nextInboxSeq(ctx context.Context, tx *sql.Tx, to string) (int64, error) {
+	const advance = `INSERT INTO user_sequences (user_id, current_seq) VALUES (?, 1)
+		ON DUPLICATE KEY UPDATE current_seq = current_seq + 1`
+	if _, err := tx.ExecContext(ctx, advance, to); err != nil {
+		return 0, fmt.Errorf("advance inbox version: %w", err)
+	}
+	var seq int64
+	const read = `SELECT current_seq FROM user_sequences WHERE user_id = ?`
+	if err := tx.QueryRowContext(ctx, read, to).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read inbox version: %w", err)
+	}
+	return seq, nil
+}
+
+func (s *MySQLStore) lookupDuplicate(ctx context.Context, msg Message, cause error) (SavedMessage, bool, error) {
+	const query = `SELECT inbox_seq, to_user, content FROM messages WHERE from_user = ? AND msg_id = ?`
+	var saved SavedMessage
+	err := s.db.QueryRowContext(ctx, query, msg.From, msg.MsgID).Scan(&saved.Seq, &saved.To, &saved.Content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SavedMessage{}, false, fmt.Errorf("unique conflict without matching sender message: %w", cause)
+	}
+	if err != nil {
+		return SavedMessage{}, false, fmt.Errorf("read original message: %w", err)
+	}
+	return saved, true, nil
+}
+
+// ListOfflineMessages 基于联合索引 (to_user, inbox_seq) 按游标升序拉取离线消息。
 func (s *MySQLStore) ListOfflineMessages(ctx context.Context, toUser string, afterSeq int64, limit int) ([]Message, error) {
 	const querySQL = `
-		SELECT id, msg_id, from_user, to_user, content, created_at
+		SELECT inbox_seq, msg_id, from_user, to_user, content, created_at
 		FROM messages
-		WHERE to_user = ? AND id > ?
-		ORDER BY id ASC
+		WHERE to_user = ? AND inbox_seq > ?
+		ORDER BY inbox_seq ASC
 		LIMIT ?`
 
 	rows, err := s.db.QueryContext(ctx, querySQL, toUser, afterSeq, limit)

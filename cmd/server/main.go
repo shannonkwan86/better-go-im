@@ -28,7 +28,7 @@ func main() {
 	st, err := store.NewMySQLStore(initCtx, dsn)
 	cancel()
 	if err != nil {
-		log.Fatalf("[m2] init mysql store failed: %v", err)
+		log.Fatalf("[m3.1] init mysql store failed: %v", err)
 	}
 	defer st.Close()
 
@@ -39,8 +39,8 @@ func main() {
 	mux.HandleFunc("/ws", gateway.NewWSHandler(hub, chatSvc))
 	mux.HandleFunc("/messages", service.NewSyncHandler(st))
 
-	log.Printf("[m2] go-im-v2 gateway + mysql persistence listening on %s", addr)
+	log.Printf("[m3.1] go-im-v2 gateway + mysql persistence listening on %s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Fatalf("[m2] server exited: %v", err)
+		log.Fatalf("[m3.1] server exited: %v", err)
 	}
 }

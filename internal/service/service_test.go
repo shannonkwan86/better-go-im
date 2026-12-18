@@ -254,8 +254,8 @@ type fakeLimitStore struct {
 	lastLimit int
 }
 
-func (f *fakeLimitStore) SaveMessage(context.Context, store.Message) (int64, bool, error) {
-	return 1, false, nil
+func (f *fakeLimitStore) SaveMessage(context.Context, store.Message) (store.SavedMessage, bool, error) {
+	return store.SavedMessage{Seq: 1}, false, nil
 }
 
 func (f *fakeLimitStore) ListOfflineMessages(_ context.Context, _ string, _ int64, limit int) ([]store.Message, error) {
