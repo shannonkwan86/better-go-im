@@ -68,3 +68,23 @@ T1 拿到 101，T2 拿到 102。T2 先提交，Bob 恰在此时从 100 补拉，
 - [M3.1 规约，第 3 节有事务的三条 SQL](../specs/m3-1-per-user-seq.md)
 - [002 迁移，第 41～51 行回填历史版本](../../migrations/002_per_user_seq.sql)
 - [M2 问答，第 4 题讲手写 SQL 与 GORM](02-persistence-and-idempotency.md)
+
+## 6. 核心代码复习与测试索引
+
+先读 [SaveMessage 和 nextInboxSeq](../../internal/store/mysql.go)，再读 [HandlePacket 和 saveAndPush](../../internal/service/chat.go)。用以下场景检查自己能否解释每个分支。
+
+| 用例（统一前缀 TestInbox_） | 关键断言 |
+|---|---|
+| RetryRollbackAndSenderScope | 单连接留有旧值仍从 1 开始。重复不推进版本，换发送者可用同 ID |
+| ConcurrentPaging | 100 条并发消息，每页 3 条，与最终全量逐条比较 |
+| ParallelFirstWrites | 100 个新收件人的首条版本各为 1 |
+| SequenceConflictAndGap | 无对应发送记录的 1062 保留原错，补拉能跨过空洞 |
+| LockWait | 前一事务未结束时另一写入超时，读不到未提交消息。前者提交或回滚后分别续写 2 或 1 |
+| DuplicateLookupTimeout | 查重上下文已过期时返回超时，不能当作正常重复或查无记录 |
+| DeadlockRollback | 测试反序锁定两行触发 MySQL 1213，双方结束后版本均可正确续写 |
+| SharedResult | 同批请求只保存一次。即使冲突请求先到，合法重试仍拿到原 ACK |
+| IDBoundaries | 发送者、冒号和大小写不同的键不被误合并 |
+| UnknownCommitRetry | 模拟已提交和未提交两种结果，重试后仅一条消息，正文变更返回冲突 |
+| EmptyPageKeepsCursor | 空页保留原游标且没有下一页 |
+
+[存储测试](../../internal/store/inbox_test.go) · [服务测试](../../internal/service/inbox_test.go)
