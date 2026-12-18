@@ -10,7 +10,8 @@ services:
       - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./migrations:/docker-entrypoint-initdb.d:ro
+      # M3.1 Store 接入后再自动加载 002，当前 M2 写入不提供 inbox_seq。
+      - ./migrations/001_create_messages.sql:/docker-entrypoint-initdb.d/001_create_messages.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
       interval: 5s
