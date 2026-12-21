@@ -1,6 +1,6 @@
 # ADR-005 单聊采用纯 Notify + Pull 和单游标同步
 
-**已采纳，实施中**　2026-12-21。适用范围见 [M3.2 规约](../specs/m3-2-notify-pull.md)。依赖 [ADR-004 的收件箱提交顺序](004-per-user-sequence.md)。
+**已采纳，已实现（B1～B4）**　2026-12-21。适用范围见 [M3.2 规约](../specs/m3-2-notify-pull.md)。依赖 [ADR-004 的收件箱提交顺序](004-per-user-sequence.md)。
 
 ## 背景
 
