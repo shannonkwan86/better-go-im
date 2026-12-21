@@ -264,8 +264,7 @@ func (s *Syncer) runSync() {
 			continue
 		}
 
-		noProgress := len(resp.Messages) == 0 && !resp.HasMore
-		retry, keepGoing := s.finishRound(resp.NextSeq, resp.HasMore, noProgress)
+		retry, keepGoing := s.finishRound(afterSeq, resp.NextSeq, resp.HasMore, len(resp.Messages) == 0)
 		if retry {
 			if !s.handleFailure() {
 				return
@@ -303,7 +302,7 @@ func (s *Syncer) beginFetch() (afterSeq int64, shouldStop bool) {
 
 // finishRound 在同一临界区内推进游标并决定继续、退避重试或退出。
 // 返回 retry=true 表示收到空页但 latestSeq 仍领先，必须走有界退避而不是忙循环。
-func (s *Syncer) finishRound(nextSeq int64, hasMore bool, noProgress bool) (retry bool, keepGoing bool) {
+func (s *Syncer) finishRound(prevSeq int64, nextSeq int64, hasMore bool, empty bool) (retry bool, keepGoing bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -314,6 +313,7 @@ func (s *Syncer) finishRound(nextSeq int64, hasMore bool, noProgress bool) (retr
 		s.syncing = false
 		return false, false
 	}
+	noProgress := !hasMore && (empty || nextSeq <= prevSeq)
 	if noProgress && s.latestSeq > s.localSeq && !s.forcePull {
 		return true, false
 	}
