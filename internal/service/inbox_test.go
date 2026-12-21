@@ -63,6 +63,12 @@ func TestInbox_SharedResult(t *testing.T) {
 			if ack.Type != protocol.TypeAck || ack.Seq != wantSeq || conflict.Error != "msg_id_conflict" || len(sender.packets["Bob"]) != wantPush || len(sender.packets["Jack"]) != 0 {
 				t.Fatalf("existing=%t packets=%+v", existing, sender.packets)
 			}
+			if wantPush == 1 {
+				notify := sender.packets["Bob"][0]
+				if notify.Type != protocol.TypeNotify || notify.LatestSeq != wantSeq || notify.Content != "" {
+					t.Fatalf("unexpected notify packet: %+v", notify)
+				}
+			}
 		})
 	}
 }
@@ -80,6 +86,11 @@ func TestInbox_IDBoundaries(t *testing.T) {
 		synctest.Wait()
 		if st.calls != 4 || len(sender.packets["bob"]) != 4 {
 			t.Fatalf("calls=%d packets=%+v", st.calls, sender.packets)
+		}
+		for _, n := range sender.packets["bob"] {
+			if n.Type != protocol.TypeNotify || n.LatestSeq <= 0 || n.Content != "" {
+				t.Fatalf("unexpected notify packet: %+v", n)
+			}
 		}
 	})
 }
