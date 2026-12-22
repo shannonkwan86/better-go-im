@@ -9,6 +9,7 @@ import (
 
 	imv1 "go-im-v2/internal/pb/imv1"
 	"go-im-v2/internal/protocol"
+	"go-im-v2/internal/route"
 	"go-im-v2/internal/service"
 )
 
@@ -28,6 +29,8 @@ type NotifyTask struct {
 // 通过有界队列 + 固定 worker 池隔离慢 Gateway，队列满时直接丢弃并靠 Notify-Pull 兜底。
 type NotifyDispatcher struct {
 	client     imv1.GatewayPushServiceClient
+	routeStore route.Store
+	pool       *GatewayClientPool
 	ch         chan NotifyTask
 	rpcTimeout time.Duration
 
@@ -44,8 +47,23 @@ type NotifyDispatcher struct {
 
 var _ service.Sender = (*NotifyDispatcher)(nil)
 
-// NewNotifyDispatcher 创建并启动固定数量的异步通知 worker。
+// NewNotifyDispatcher 创建静态指向单个 Gateway 的异步通知派发器（M3.3 兼容模式）。
 func NewNotifyDispatcher(client imv1.GatewayPushServiceClient, queueSize, workers int, rpcTimeout time.Duration) *NotifyDispatcher {
+	return newNotifyDispatcher(client, nil, nil, queueSize, workers, rpcTimeout)
+}
+
+// NewRoutedNotifyDispatcher 创建基于 Redis 在线路由 + gRPC 连接池直推的异步通知派发器（M3.4 多网关模式）。
+func NewRoutedNotifyDispatcher(routeStore route.Store, pool *GatewayClientPool, queueSize, workers int, rpcTimeout time.Duration) *NotifyDispatcher {
+	return newNotifyDispatcher(nil, routeStore, pool, queueSize, workers, rpcTimeout)
+}
+
+func newNotifyDispatcher(
+	client imv1.GatewayPushServiceClient,
+	routeStore route.Store,
+	pool *GatewayClientPool,
+	queueSize, workers int,
+	rpcTimeout time.Duration,
+) *NotifyDispatcher {
 	if queueSize <= 0 {
 		queueSize = defaultNotifyQueueSize
 	}
@@ -59,6 +77,8 @@ func NewNotifyDispatcher(client imv1.GatewayPushServiceClient, queueSize, worker
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &NotifyDispatcher{
 		client:     client,
+		routeStore: routeStore,
+		pool:       pool,
 		ch:         make(chan NotifyTask, queueSize),
 		rpcTimeout: rpcTimeout,
 		ctx:        ctx,
@@ -96,16 +116,44 @@ func (d *NotifyDispatcher) SendToUser(userID string, pkt protocol.Packet) bool {
 func (d *NotifyDispatcher) worker() {
 	defer d.wg.Done()
 	for task := range d.ch {
-		callCtx, cancel := context.WithTimeout(d.ctx, d.rpcTimeout)
-		_, err := d.client.PushNotify(callCtx, &imv1.PushNotifyRequest{
-			UserId:    task.UserID,
-			LatestSeq: task.LatestSeq,
-		})
-		cancel()
+		d.deliver(task)
+	}
+}
+
+func (d *NotifyDispatcher) deliver(task NotifyTask) {
+	client := d.client
+	if d.routeStore != nil && d.pool != nil {
+		lookupCtx, cancelLookup := context.WithTimeout(d.ctx, d.rpcTimeout)
+		r, online, err := d.routeStore.Lookup(lookupCtx, task.UserID)
+		cancelLookup()
 		if err != nil {
 			d.failed.Add(1)
-			log.Printf("[logic] push notify failed user=%s latest_seq=%d err=%v", task.UserID, task.LatestSeq, err)
+			log.Printf("[logic] route lookup failed user=%s latest_seq=%d err=%v", task.UserID, task.LatestSeq, err)
+			return
 		}
+		if !online {
+			return
+		}
+		client, err = d.pool.Get(r.GRPCAddr)
+		if err != nil {
+			d.failed.Add(1)
+			log.Printf("[logic] get gateway client failed addr=%s err=%v", r.GRPCAddr, err)
+			return
+		}
+	}
+	if client == nil {
+		return
+	}
+
+	callCtx, cancel := context.WithTimeout(d.ctx, d.rpcTimeout)
+	_, err := client.PushNotify(callCtx, &imv1.PushNotifyRequest{
+		UserId:    task.UserID,
+		LatestSeq: task.LatestSeq,
+	})
+	cancel()
+	if err != nil {
+		d.failed.Add(1)
+		log.Printf("[logic] push notify failed user=%s latest_seq=%d err=%v", task.UserID, task.LatestSeq, err)
 	}
 }
 

@@ -126,15 +126,17 @@ var LogicService_ServiceDesc = grpc.ServiceDesc{
 
 const (
 	GatewayPushService_PushNotify_FullMethodName = "/im.v1.GatewayPushService/PushNotify"
+	GatewayPushService_KickUser_FullMethodName   = "/im.v1.GatewayPushService/KickUser"
 )
 
 // GatewayPushServiceClient is the client API for GatewayPushService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知。
+// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知及跨机互踢。
 type GatewayPushServiceClient interface {
 	PushNotify(ctx context.Context, in *PushNotifyRequest, opts ...grpc.CallOption) (*PushNotifyResponse, error)
+	KickUser(ctx context.Context, in *KickUserRequest, opts ...grpc.CallOption) (*KickUserResponse, error)
 }
 
 type gatewayPushServiceClient struct {
@@ -155,13 +157,24 @@ func (c *gatewayPushServiceClient) PushNotify(ctx context.Context, in *PushNotif
 	return out, nil
 }
 
+func (c *gatewayPushServiceClient) KickUser(ctx context.Context, in *KickUserRequest, opts ...grpc.CallOption) (*KickUserResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(KickUserResponse)
+	err := c.cc.Invoke(ctx, GatewayPushService_KickUser_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GatewayPushServiceServer is the server API for GatewayPushService service.
 // All implementations must embed UnimplementedGatewayPushServiceServer
 // for forward compatibility.
 //
-// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知。
+// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知及跨机互踢。
 type GatewayPushServiceServer interface {
 	PushNotify(context.Context, *PushNotifyRequest) (*PushNotifyResponse, error)
+	KickUser(context.Context, *KickUserRequest) (*KickUserResponse, error)
 	mustEmbedUnimplementedGatewayPushServiceServer()
 }
 
@@ -174,6 +187,9 @@ type UnimplementedGatewayPushServiceServer struct{}
 
 func (UnimplementedGatewayPushServiceServer) PushNotify(context.Context, *PushNotifyRequest) (*PushNotifyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushNotify not implemented")
+}
+func (UnimplementedGatewayPushServiceServer) KickUser(context.Context, *KickUserRequest) (*KickUserResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method KickUser not implemented")
 }
 func (UnimplementedGatewayPushServiceServer) mustEmbedUnimplementedGatewayPushServiceServer() {}
 func (UnimplementedGatewayPushServiceServer) testEmbeddedByValue()                            {}
@@ -214,6 +230,24 @@ func _GatewayPushService_PushNotify_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GatewayPushService_KickUser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(KickUserRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayPushServiceServer).KickUser(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayPushService_KickUser_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayPushServiceServer).KickUser(ctx, req.(*KickUserRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GatewayPushService_ServiceDesc is the grpc.ServiceDesc for GatewayPushService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -224,6 +258,10 @@ var GatewayPushService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PushNotify",
 			Handler:    _GatewayPushService_PushNotify_Handler,
+		},
+		{
+			MethodName: "KickUser",
+			Handler:    _GatewayPushService_KickUser_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
