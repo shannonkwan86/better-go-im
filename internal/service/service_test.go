@@ -94,8 +94,11 @@ func TestM2_OnlineChat_AckAndPushWithSameSeq(t *testing.T) {
 	}
 
 	got := readPacket(t, bob, 2*time.Second)
-	if got.Type != protocol.TypeChat || got.MsgID != msgID || got.From != aliceID || got.Seq != ack.Seq || got.Content != "hello m2" {
-		t.Fatalf("unexpected pushed chat: %+v (want seq=%d)", got, ack.Seq)
+	if got.Type != protocol.TypeNotify || got.LatestSeq != ack.Seq {
+		t.Fatalf("unexpected notify packet: %+v (want latest_seq=%d)", got, ack.Seq)
+	}
+	if got.Content != "" || got.MsgID != "" || got.From != "" || got.To != "" || got.Seq != 0 {
+		t.Fatalf("notify packet must only carry type and latest_seq, got: %+v", got)
 	}
 }
 
@@ -180,7 +183,7 @@ func TestM2_SerialDuplicateMsgID_AckWithoutDuplicatePush(t *testing.T) {
 		t.Fatalf("second write failed: %v", err)
 	}
 	ack2 := readPacket(t, alice, 2*time.Second)
-	if ack2.Type != protocol.TypeAck || ack2.Seq != ack1.Seq || got1.Seq != ack1.Seq {
+	if ack2.Type != protocol.TypeAck || ack2.Seq != ack1.Seq || got1.Type != protocol.TypeNotify || got1.LatestSeq != ack1.Seq {
 		t.Fatalf("duplicate ack mismatch: ack1=%+v ack2=%+v got1=%+v", ack1, ack2, got1)
 	}
 
@@ -240,9 +243,12 @@ func TestM2_Concurrent100SameMsgID_SingleflightAndSinglePush(t *testing.T) {
 		t.Fatalf("alice got %d acks, want %d", len(acks), workers)
 	}
 	if len(pushes) != 1 {
-		t.Fatalf("bob got %d pushes, want strictly 1", len(pushes))
+		t.Fatalf("bob got %d notifies, want strictly 1", len(pushes))
 	}
-	wantSeq := pushes[0].Seq
+	if pushes[0].Type != protocol.TypeNotify || pushes[0].LatestSeq <= 0 {
+		t.Fatalf("unexpected notify packet: %+v", pushes[0])
+	}
+	wantSeq := pushes[0].LatestSeq
 	for i, a := range acks {
 		if a.Type != protocol.TypeAck || a.Seq != wantSeq || a.Seq <= 0 {
 			t.Fatalf("ack[%d]=%+v, want seq=%d", i, a, wantSeq)

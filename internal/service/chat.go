@@ -86,8 +86,8 @@ func (s *ChatService) saveAndPush(ctx context.Context, msg store.Message) (store
 	}
 	if !duplicated {
 		s.sender.SendToUser(saved.To, protocol.Packet{
-			Type: protocol.TypeChat, MsgID: msg.MsgID, From: msg.From,
-			To: saved.To, Content: saved.Content, Seq: saved.Seq,
+			Type:      protocol.TypeNotify,
+			LatestSeq: saved.Seq,
 		})
 	}
 	return saved, nil
