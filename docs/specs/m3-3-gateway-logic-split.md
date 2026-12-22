@@ -1,6 +1,6 @@
-# M4.1 Gateway 与 Logic 独立进程拆分（gRPC）
+# M3.3 Gateway 与 Logic 独立进程拆分（gRPC）
 
-**2026-12-22 · 已定稿（待实现）**　本阶段完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，验证跨进程超时、`result_unknown`、三层幂等与优雅停机；多 `Gateway`、Redis 在线路由与跨机踢人留待 M4.2。
+**2026-12-22 · 已定稿（待实现）**　本阶段完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，验证跨进程超时、`result_unknown`、三层幂等与优雅停机；多 `Gateway`、Redis 在线路由与跨机踢人留待 M3.4，压测与性能优化留待 M4。
 
 [架构选型 ADR-006](../adr/006-gateway-logic-split.md) · [面试复习](../interview/05-microservices-and-distributed.md) · [M3.2 通知与增量同步](m3-2-notify-pull.md)
 
@@ -13,7 +13,7 @@
 
 **本阶段不做的事（边界护栏）**：
 - 不改 MySQL 表结构，继续复用 M3.1 迁移（`uk_sender_msg(from_user, msg_id)` 与 `uk_inbox_seq(to_user, inbox_seq)`）。
-- 不引入 Redis、etcd、MQ、多 Gateway 路由表或跨机踢人（M4.2 再做）。
+- 不引入 Redis、etcd、MQ、多 Gateway 路由表或跨机踢人（M3.4 再做）。
 - 不改动客户端的 `GET /messages` 分页契约与同步状态机核心逻辑（仅在测试/客户端适配 `result_unknown` 错误码与双端口配置）。
 
 ## 2. 进程布局与配置
@@ -25,7 +25,7 @@
 | `cmd/logic` | HTTP `:8080`（`GET /messages`） | gRPC `:9080`（`LogicService`） | `LOGIC_HTTP_ADDR`、`LOGIC_GRPC_ADDR`、`GATEWAY_GRPC_ADDR`、`IM_MYSQL_DSN` |
 | `cmd/gateway` | WS `:8081`（`/ws`） | gRPC `:9081`（`GatewayPushService`） | `GATEWAY_WS_ADDR`、`GATEWAY_GRPC_ADDR`、`LOGIC_GRPC_ADDR` |
 
-- `LOGIC_GRPC_ADDR` / `GATEWAY_GRPC_ADDR` 在 M4.1 使用环境变量静态配置。
+- `LOGIC_GRPC_ADDR` / `GATEWAY_GRPC_ADDR` 在 M3.3 使用环境变量静态配置。
 - 内部 gRPC 端口仅在容器内网或本机回环互通，不暴露至公网。
 
 ## 3. 内部 gRPC 契约（Protobuf）

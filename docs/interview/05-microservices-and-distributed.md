@@ -1,8 +1,8 @@
-# M4 面试复习｜微服务、分布式与 Gateway/Logic 拆分
+# M3.3 面试复习｜微服务、分布式与 Gateway/Logic 拆分
 
-[架构决策 ADR-006](../adr/006-gateway-logic-split.md) · [M4.1 拆分规约](../specs/m4-1-gateway-logic-split.md) · [后续可选方向：多 Logic 与 etcd](../future-work.md) · [术语辨析清单](00-terminology-disambiguation.md) · [前置知识：通知与增量同步](04-notify-pull.md)
+[架构决策 ADR-006](../adr/006-gateway-logic-split.md) · [M3.3 拆分规约](../specs/m3-3-gateway-logic-split.md) · [后续可选方向：多 Logic 与 etcd](../future-work.md) · [术语辨析清单](00-terminology-disambiguation.md) · [前置知识：通知与增量同步](04-notify-pull.md)
 
-M4.1 规约已定稿（A1 + B2：WS 上行经 Gateway 通过 gRPC 转发至 Logic）；本文沉淀概念讨论、旧版 `go-im` 复盘与跨进程 gRPC 容错的高频追问。易混淆概念（单体/分布式/微服务/容器、Redis vs etcd、终端客户端 vs gRPC 客户端）统一维护在 [00-terminology-disambiguation.md](00-terminology-disambiguation.md)。
+M3.3 规约已定稿（A1 + B2：WS 上行经 Gateway 通过 gRPC 转发至 Logic）；本文沉淀概念讨论、旧版 `go-im` 复盘与跨进程 gRPC 容错的高频追问。易混淆概念（单体/分布式/微服务/容器、Redis vs etcd、终端客户端 vs gRPC 客户端）统一维护在 [00-terminology-disambiguation.md](00-terminology-disambiguation.md)。
 
 ## 1. 单体到分布式一定要上微服务吗？
 
@@ -27,7 +27,7 @@ M4.1 规约已定稿（A1 + B2：WS 上行经 Gateway 通过 gRPC 转发至 Logi
 - **网关极薄、不怕宕机**：不存正文和游标，单节点挂掉后用户重连到另一台网关带着 `cursor` 接着拉即可，无需跨网关迁移状态。
 - **降低跨节点带宽压力**：跨网关只传极小提示信号，避免大消息或群消息打爆内网通道。
 
-单网关推拉**没解决**的是“如何把 `notify` 精准送到用户所在的网关”，这部分在 M4.2 用 Redis 在线路由 + 按节点投递通道补齐。
+单网关推拉**没解决**的是“如何把 `notify` 精准送到用户所在的网关”，这部分在 M3.4 用 Redis 在线路由 + 按节点投递通道补齐。
 
 ## 5. 对外 RESTful/HTTP 和对内 gRPC 怎么选？
 
@@ -36,7 +36,7 @@ RESTful/HTTP 在对外 API 领域没有过时。标准 gRPC 依赖 HTTP/2 底层
 ## 6. 为什么 Go 微服务常见 `gRPC + etcd`？为什么现在不引入 `etcd`？
 
 - **为什么常见**：gRPC 基于 HTTP/2 长连接，放在传统四层（TCP）负载均衡后面会导致所有请求粘死在一条连接/同一台实例上。因此常用**客户端直连 + 客户端负载均衡**：`etcd` 提供强一致（Raft）注册、Lease 租约过期剔除和 Watch 实时通知，配合 gRPC 内置 `resolver` 和 `round_robin` 动态更新连接池。
-- **为什么暂不引入**：当前只有 1 个 `Logic` 实例，不需要服务发现；多 `Gateway` 阶段高频变化的用户在线路由应放 Redis 而非 `etcd`。等 M4.3 真的扩多个 `Logic` 实例时再按 [future-work.md](../future-work.md) 评估接入。
+- **为什么暂不引入**：当前只有 1 个 `Logic` 实例，不需要服务发现；多 `Gateway` 阶段高频变化的用户在线路由应放 Redis 而非 `etcd`。等后续真的扩多个 `Logic` 实例时再按 [future-work.md](../future-work.md) 评估接入。
 
 ## 7. 拆成两个 Go 进程后，Docker 怎么打包？
 
