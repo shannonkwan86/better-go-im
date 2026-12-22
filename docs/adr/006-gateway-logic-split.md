@@ -1,6 +1,6 @@
 # ADR-006 拆分 Gateway 与 Logic 进程
 
-**已采纳（M4.1：A1 + B2）**　2026-12-22。依赖 [ADR-005 单聊纯 Notify + Pull](005-notify-pull.md)。落地规约见 [M4.1 Gateway/Logic 拆分规约](../specs/m4-1-gateway-logic-split.md)，未排期的多 Logic 扩展见 [后续可选方向](../future-work.md)。
+**已采纳（M3.3：A1 + B2）**　2026-12-22。依赖 [ADR-005 单聊纯 Notify + Pull](005-notify-pull.md)。落地规约见 [M3.3 Gateway/Logic 拆分规约](../specs/m3-3-gateway-logic-split.md)，未排期的多 Logic 扩展见 [后续可选方向](../future-work.md)。
 
 ## 背景
 
@@ -14,10 +14,10 @@ M1～M3.2 中，WebSocket 长连接接入、业务逻辑与 MySQL 存储均运�
 |---|---|---|
 | 拆分边界 | `Gateway`（连接生命周期、心跳、本地 `Hub`、下推 `notify`）与 `Logic`（校验、幂等、`seq`、MySQL、`GET /messages`） | 继续把 `Logic` 拆成校验/发号/存储/拉取会沦为纳米服务（串行网络跳转 + 分布式事务）。未来有独立业务域（账号、群聊、离线推送、搜索）再剥离 |
 | 仓库与镜像 | Monorepo（`cmd/gateway` + `cmd/logic` 共享 `internal/`）+ 单份多阶段 `Dockerfile`（`ARG SERVICE`）构建两个独立精简镜像 | 过早拆多 Git 仓库会放大接口联调成本；单镜像塞两二进制会导致改 `Logic` 仍重打 `Gateway` 镜像 |
-| 演进节奏 | **M4.1** 单 `Gateway` + 单 `Logic`（gRPC 跨进程通信与容错）→ **M4.2** 多 `Gateway` + Redis 路由与投递 | 一次性塞入拆进程、RPC、Redis 路由、etcd 会让概念与排障混成一锅 |
+| 演进节奏 | **M3.3** 单 `Gateway` + 单 `Logic`（gRPC 跨进程通信与容错）→ **M3.4** 多 `Gateway` + Redis 路由与投递 → **M4** 压测与性能优化 | 一次性塞入拆进程、RPC、Redis 路由、etcd 会让概念与排障混成一锅 |
 | 上行路径（A1） | 客户端继续通过 WebSocket 发 `chat`，由 `Gateway` 通过内部 gRPC 转发给 `Logic` | 方案 A2（HTTP 直连 `Logic`）需改动客户端发消息协议；A1 保持统一长连接上行，更贴近实际 IM 网关演进 |
 | 内部通信协议（B2） | 内部双向采用 **gRPC + Protobuf**（`Gateway → Logic` 写消息，`Logic → Gateway` 推 `notify`） | 方案 B1（内部 HTTP + JSON）虽零依赖，但缺少强类型接口契约，且后续扩展多 Logic 客户端负载均衡仍需切 gRPC |
-| 服务发现 | M4.1 用环境变量 `LOGIC_GRPC_ADDR` / `GATEWAY_GRPC_ADDR`；M4.2 用户路由用 Redis | 当前仅 1 个 `Logic` 实例，且高频用户路由不适合写入 etcd（Raft）。多 `Logic` + etcd + gRPC 负载均衡见 [future-work.md](../future-work.md) |
+| 服务发现 | M3.3 用环境变量 `LOGIC_GRPC_ADDR` / `GATEWAY_GRPC_ADDR`；M3.4 用户路由用 Redis | 当前仅 1 个 `Logic` 实例，且高频用户路由不适合写入 etcd（Raft）。多 `Logic` + etcd + gRPC 负载均衡见 [future-work.md](../future-work.md) |
 
 ### 拆分依据（发版、扩容与连接池）
 
@@ -30,7 +30,7 @@ M1～M3.2 中，WebSocket 长连接接入、业务逻辑与 MySQL 存储均运�
 - **复用 `go-im-v2` 已有优势**：Notify-Pull 与 `per-user seq` 把跨网关投递降级为“可丢、可重复的轻量通知信号”，网关不存业务正文与同步游标。
 - **借鉴旧版 `go-im` 已有实践**：`registry` 节点租约注册与心跳续租、`session` 同时校验 `nodeID + connID` 防误删新路由、跨机踢人前反查归属、按 `nodeID` 消费 Redis Stream、以及按顺序的优雅停机（停接入 → 关 WS 清会话 → 等后台协程带超时退出）。
 
-## 跨进程基本护栏（M4.1 必带）
+## 跨进程基本护栏（M3.3 必带）
 
 1. 所有内部 gRPC 调用必须携带 `context.WithTimeout`。
 2. **超时语义与不自动重试**：`Gateway → Logic` 写消息超时或断连属于“结果未知”，返回 `result_unknown`，**不由 Gateway 自动重试**；客户端需要确认时，携相同 `msg_id` 与完整原始内容重发。明确业务失败与明确未发送成功直接返回失败，不重试。

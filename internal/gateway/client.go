@@ -17,6 +17,7 @@ const (
 	defaultPingPeriod  = 25 * time.Second
 	maxMessageSize     = 64 * 1024 // 64KB
 	defaultSendBufSize = 256
+	defaultChatBufSize = 16
 )
 
 // MessageHandler 隔离网关连接层与消息业务逻辑（“珍珠项链”边界）：
@@ -34,9 +35,14 @@ type Client struct {
 	handler MessageHandler
 
 	sendCh    chan []byte          // 有界发送队列，保证 FIFO 顺序并用于背压检测
+	chatCh    chan protocol.Packet // 每连接有界上行队列，解耦 readPump 心跳与下游 RPC
 	kickCh    chan protocol.Packet // 缓冲为 1 的踢人通知通道，确保 Kick() 永不阻塞
 	done      chan struct{}        // 关闭信号（由 closeOnce 保证只关闭一次）
 	closeOnce sync.Once
+
+	workerCtx    context.Context
+	workerCancel context.CancelFunc
+	workerWG     sync.WaitGroup
 
 	writeWait  time.Duration
 	pongWait   time.Duration
@@ -47,24 +53,40 @@ func NewClient(userID string, conn *websocket.Conn, hub *Hub, handler MessageHan
 	if sendBufSize <= 0 {
 		sendBufSize = defaultSendBufSize
 	}
+	workerCtx, workerCancel := context.WithCancel(context.Background())
 	return &Client{
-		UserID:     userID,
-		conn:       conn,
-		hub:        hub,
-		handler:    handler,
-		sendCh:     make(chan []byte, sendBufSize),
-		kickCh:     make(chan protocol.Packet, 1),
-		done:       make(chan struct{}),
-		writeWait:  defaultWriteWait,
-		pongWait:   defaultPongWait,
-		pingPeriod: defaultPingPeriod,
+		UserID:       userID,
+		conn:         conn,
+		hub:          hub,
+		handler:      handler,
+		sendCh:       make(chan []byte, sendBufSize),
+		chatCh:       make(chan protocol.Packet, defaultChatBufSize),
+		kickCh:       make(chan protocol.Packet, 1),
+		done:         make(chan struct{}),
+		workerCtx:    workerCtx,
+		workerCancel: workerCancel,
+		writeWait:    defaultWriteWait,
+		pongWait:     defaultPongWait,
+		pingPeriod:   defaultPingPeriod,
 	}
 }
 
-// Run 启动写协程并在当前协程阻塞运行读循环，直到连接关闭。
+// SetChatBufSize 在 Run() 前调整每连接上行队列容量（主要用于测试满载 Fast-Fail）。
+func (c *Client) SetChatBufSize(size int) {
+	if size > 0 {
+		c.chatCh = make(chan protocol.Packet, size)
+	}
+}
+
+// Run 启动写协程与上行串行消费协程，并在当前协程阻塞运行读循环，直到连接关闭且 worker 退出。
 func (c *Client) Run() {
 	go c.writePump()
+	if c.handler != nil {
+		c.workerWG.Add(1)
+		go c.sendWorker()
+	}
 	c.readPump()
+	c.workerWG.Wait()
 }
 
 // Enqueue 将消息非阻塞放入发送队列。
@@ -111,6 +133,7 @@ func (c *Client) Kick(reason string) {
 // Close 幂等关闭连接与退出信号，可被多协程安全重复调用。
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
+		c.workerCancel()
 		close(c.done)
 		_ = c.conn.Close()
 	})
@@ -154,7 +177,36 @@ func (c *Client) readPump() {
 		pkt.From = c.UserID
 
 		if c.handler != nil {
-			c.handler.HandlePacket(context.Background(), c.UserID, pkt)
+			select {
+			case <-c.done:
+				return
+			case c.chatCh <- pkt:
+			default:
+				// 满载 Fast-Fail：绝不阻塞 readPump，保住 Ping/Pong 心跳保活
+				c.Enqueue(protocol.Packet{
+					Type:  protocol.TypeError,
+					MsgID: pkt.MsgID,
+					Error: "busy",
+				})
+			}
+		}
+	}
+}
+
+// sendWorker 单连接内串行消费上行消息，保序并隔离慢请求，随连接关闭退出。
+func (c *Client) sendWorker() {
+	defer c.workerWG.Done()
+	for {
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		select {
+		case <-c.done:
+			return
+		case pkt := <-c.chatCh:
+			c.handler.HandlePacket(c.workerCtx, c.UserID, pkt)
 		}
 	}
 }

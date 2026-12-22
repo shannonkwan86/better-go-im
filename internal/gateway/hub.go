@@ -60,3 +60,18 @@ func (h *Hub) OnlineCount() int {
 	defer h.mu.RUnlock()
 	return len(h.clients)
 }
+
+// CloseAll 关闭当前网关上的所有本地 WebSocket 连接（用于优雅停机）。
+func (h *Hub) CloseAll() {
+	h.mu.Lock()
+	snapshot := make([]*Client, 0, len(h.clients))
+	for _, c := range h.clients {
+		snapshot = append(snapshot, c)
+	}
+	clear(h.clients)
+	h.mu.Unlock()
+
+	for _, c := range snapshot {
+		c.Close()
+	}
+}
