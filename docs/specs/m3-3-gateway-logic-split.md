@@ -1,6 +1,6 @@
 # M3.3 Gateway 与 Logic 独立进程拆分（gRPC）
 
-**2026-12-22 · 已实现**　已完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，并在隔离 MySQL 库通过 `go vet ./...`、`go test -race -count=1 ./...` 与双进程 `SIGTERM` 优雅停机验证；多 `Gateway`、Redis 在线路由与跨机踢人留待 M3.4，压测与性能优化留待 M4。
+**2026-12-22 · 已实现**　已完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，并在本地默认 MySQL 库通过 `go vet ./...`、`go test -race -count=1 ./...` 与双进程 `SIGTERM` 优雅停机验证；容器化编排（`Dockerfile` + `docker-compose`）、多 `Gateway`、Redis 在线路由与跨机踢人统一留待 M3.4，压测与性能优化留待 M4。
 
 [架构选型 ADR-006](../adr/006-gateway-logic-split.md) · [面试复习](../interview/05-microservices-and-distributed.md) · [M3.2 通知与增量同步](m3-2-notify-pull.md)
 
@@ -18,7 +18,7 @@
 
 ## 2. 进程布局与配置
 
-沿用 Monorepo（单 `go.mod`），新增两个进程入口并保留 [cmd/server](../../cmd/server/main.go) 作为兼容或平滑过渡（实现阶段确认是否保留单进程入口）：
+沿用 Monorepo（单 `go.mod`），新增两个进程入口，并保留 [cmd/server](../../cmd/server/main.go) 作为单进程对照与历史回归基准：
 
 | 进程 | 对外端口（默认） | 内部 gRPC 端口（默认） | 关键环境变量 |
 |---|---|---|---|
@@ -147,8 +147,8 @@ message PushNotifyResponse {
 3. **模块 3：Gateway gRPC 推送接收端与上行转发适配器**
    - 实现 `GatewayPushService`（转调本地 `Hub.SendToUser`）与基于 gRPC Client 的 `MessageHandler`（超时与错误码映射为 `ack` / `msg_id_conflict` / `store_error` / `result_unknown`，绝不自动重试）。
    - 编写 `cmd/gateway/main.go`（含优雅停机）。
-4. **模块 4：跨进程测试与容器化验证**
-   - 补齐单元测试与跨进程集成测试，验证 `go vet ./...` 与 `go test -race -v ./...`。
+4. **模块 4：跨进程测试与收口验证**
+   - 补齐单元测试与跨进程集成测试，验证 `go vet ./...` 与 `go test -race -count=1 ./...`（容器化编排延后至 M3.4 与多网关一并落地）。
 
 | 验收场景 | 可观察的验收结果 |
 |---|---|
