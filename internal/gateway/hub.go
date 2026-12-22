@@ -54,6 +54,21 @@ func (h *Hub) SendToUser(userID string, pkt protocol.Packet) bool {
 	return c.Enqueue(pkt)
 }
 
+// KickUserByConnID 仅当本地在线连接的 ConnID 精确匹配时才执行踢下线，防止跨机延迟踢人误踢新连接。
+func (h *Hub) KickUserByConnID(userID, connID, reason string) bool {
+	if connID == "" {
+		return false
+	}
+	h.mu.RLock()
+	c, ok := h.clients[userID]
+	h.mu.RUnlock()
+	if !ok || c.ConnID != connID {
+		return false
+	}
+	c.Kick(reason)
+	return true
+}
+
 // OnlineCount 返回当前网关实例的在线用户数。
 func (h *Hub) OnlineCount() int {
 	h.mu.RLock()

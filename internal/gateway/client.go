@@ -30,6 +30,7 @@ type MessageHandler interface {
 // 遵循 gorilla/websocket 约束：1 个读协程 (readPump) + 1 个单写协程 (writePump)。
 type Client struct {
 	UserID  string
+	ConnID  string
 	conn    *websocket.Conn
 	hub     *Hub
 	handler MessageHandler
@@ -76,6 +77,11 @@ func (c *Client) SetChatBufSize(size int) {
 	if size > 0 {
 		c.chatCh = make(chan protocol.Packet, size)
 	}
+}
+
+// SetConnID 在 Run() 前设置连接唯一标识（M3.4 用于防误删路由与防误踢）。
+func (c *Client) SetConnID(connID string) {
+	c.ConnID = connID
 }
 
 // Run 启动写协程与上行串行消费协程，并在当前协程阻塞运行读循环，直到连接关闭且 worker 退出。
