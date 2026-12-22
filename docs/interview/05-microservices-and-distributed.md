@@ -1,6 +1,6 @@
 # M3.3 面试复习｜微服务、分布式与 Gateway/Logic 拆分
 
-[架构决策 ADR-006](../adr/006-gateway-logic-split.md) · [M3.3 拆分规约](../specs/m3-3-gateway-logic-split.md) · [后续可选方向：多 Logic 与 etcd](../future-work.md) · [术语辨析清单](00-terminology-disambiguation.md) · [前置知识：通知与增量同步](04-notify-pull.md)
+[架构决策 ADR-006](../adr/006-gateway-logic-split.md) · [ADR-007 多网关路由与调度](../adr/007-multi-gateway-redis-routing.md) · [M3.3 拆分规约](../specs/m3-3-gateway-logic-split.md) · [M3.4 多网关规约](../specs/m3-4-multi-gateway.md) · [后续可选方向：多 Logic 与 etcd](../future-work.md) · [术语辨析清单](00-terminology-disambiguation.md) · [前置知识：通知与增量同步](04-notify-pull.md)
 
 M3.3 规约已定稿（A1 + B2：WS 上行经 Gateway 通过 gRPC 转发至 Logic）；本文沉淀概念讨论、旧版 `go-im` 复盘与跨进程 gRPC 容错的高频追问。易混淆概念（单体/分布式/微服务/容器、Redis vs etcd、终端客户端 vs gRPC 客户端）统一维护在 [00-terminology-disambiguation.md](00-terminology-disambiguation.md)。
 
@@ -67,3 +67,22 @@ RESTful/HTTP 在对外 API 领域没有过时。标准 gRPC 依赖 HTTP/2 底层
   2. Logic 被 `SIGKILL`/OOM 会丢内存队列中的 `notify`（仅影响实时性，数据在 MySQL 靠拉取兜底；强保实时性再上 Outbox/MQ）。
   3. 极端超时后客户端/重连并发重发 `msg1`/`msg2` 仍可能乱序（后续靠客户端按 ACK 推进或会话级序号）。
   4. 每连接多占 1 个 goroutine 与小 buffer（当前规模几十 MB 可接受，压测打痛后再演进为按 `user_id` 哈希分片 worker 池）。
+
+## 11. 为什么 v2 跨网关投递选“查 Redis 路由 + gRPC 直推”，而不是沿用 v1 的 Redis Stream？
+
+- **老项目 `go-im`（v1）**跨节点直接推消息正文，怕丢消息、且当时没有独立 gRPC 通道，因此把 Redis 同时当“通讯录 + 邮局（Stream）”来暂存和解耦。
+- **新版 `go-im-v2`（M3.4）**升级为 **Notify-Pull**，跨网关只传允许丢失、过几秒就没价值的轻量提示 `notify(latest_seq)`，且已经具备 `GatewayPushService` gRPC 通道。
+- 因此 Redis 只当“通讯录”（存极轻路由，不存消息），`Logic` 查到 `grpc_addr` 后直推目标网关：**少一跳网络延迟、无需维护消费组/`MAXLEN`/死节点僵尸信箱，也避免了高频推送把 Redis 打成瓶颈**。
+
+## 12. 为什么在线路由和活跃网关用独立 Key + `String` + Lua？路由 TTL 为什么设 90s（大于 `pongWait` 60s）？
+
+- **为什么用独立 Key 而不是大 Hash / ZSet**：Redis 的 TTL 默认挂在 Key 粒度，塞进同一个大 Hash 或 ZSet 无法让掉线用户或宕机网关自动过期，容易残留死数据。且这两张表每次写入都是整条覆盖，用 `String` 配合 3 行 Lua 整串比对最直白。
+- **为什么必须用 Lua**：Redis 单线程原子执行 Lua，把“读取比对 `node_id + conn_id` → 删除或续期”合成一步，防止在 `GET` 和 `DEL` 的间隙被新连接插队导致误删新路由。
+- **为什么路由 TTL 设 90s（> `pongWait 60s`）且续活加抖动**：若 TTL 等于 `pongWait`，网络轻微抖动可能导致 WS 仍存活但 Redis 路由提前过期（“幽灵在线”）；多留 30s 余量可彻底规避。续活周期（20s）加随机抖动（Jitter）防止大量用户同时重连引发周期性 QPS 共振尖峰。
+- **Redis 闪断时续活怎么防误踢**：必须严格区分 `err != nil`（Redis 超时/断连，只记日志绝不踢活连接，靠 90s TTL 扛过闪断）和 `err == nil && res == 0`（Lua 明确查到路由已被新 `conn_id` 顶掉，才自检主动断开旧连接）。
+
+## 13. 长连接接入调度器（`GET /dispatch`）、跨机互踢失败与优雅停机怎么配合？
+
+- **接入调度防羊群效应**：WS 长连接用 Nginx 轮询会导致新旧节点负载倾斜；但如果 `GET /dispatch` 死板永远返回连接数最小的节点，新扩容的 0 连接节点会在下一次心跳前被并发重连瞬间打爆。采用 **Power of Two Choices（随机抽 2 台活跃节点，选 `online_count` 更低的）**，代码极简即可兼顾低负载倾斜与抗羊群效应。
+- **跨机互踢失败绝不拒绝新登录**：旧网关真宕机时 `KickUser` 必然超时，如果因此拒绝新登录，死网关会让上面所有用户在 90s TTL 过期前都登不上活网关（级联雪崩）。互踢应作为尽力而为（Best-Effort）清理，失败只记日志；旧网关收到 `KickUser` 时也必须核对 `conn_id` 一致才踢，防误踢新连接。
+- **多网关优雅停机顺序**：必须**先停心跳并 `DEL gw:node:<node_id>` 摘除节点** → 再停 WS 新连接入口 → 再停 gRPC 并 `CloseAll()`（触发各连接走 Lua 按 `conn_id` 清理路由）。若先踢人再摘除，被踢用户重连调 `/dispatch` 会看到该节点连接数跌为 0，全又撞回正在关机的旧节点。
