@@ -20,9 +20,10 @@ message SendMessageResponse {
   int64 seq = 1; // 接收方收件箱递增 seq
 }
 
-// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知。
+// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知及跨机互踢。
 service GatewayPushService {
   rpc PushNotify(PushNotifyRequest) returns (PushNotifyResponse);
+  rpc KickUser(KickUserRequest) returns (KickUserResponse);
 }
 
 message PushNotifyRequest {
@@ -32,4 +33,14 @@ message PushNotifyRequest {
 
 message PushNotifyResponse {
   bool delivered = 1; // 仅作可观测性反馈；false（离线/队列满）不是错误
+}
+
+message KickUserRequest {
+  string user_id = 1;
+  string conn_id = 2; // 仅当本地连接 conn_id 匹配时才踢，防误踢新连接
+  string reason  = 3;
+}
+
+message KickUserResponse {
+  bool kicked = 1;
 }

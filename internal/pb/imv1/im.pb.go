@@ -229,6 +229,110 @@ func (x *PushNotifyResponse) GetDelivered() bool {
 	return false
 }
 
+type KickUserRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	ConnId        string                 `protobuf:"bytes,2,opt,name=conn_id,json=connId,proto3" json:"conn_id,omitempty"` // 仅当本地连接 conn_id 匹配时才踢，防误踢新连接
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KickUserRequest) Reset() {
+	*x = KickUserRequest{}
+	mi := &file_im_v1_im_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KickUserRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KickUserRequest) ProtoMessage() {}
+
+func (x *KickUserRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_im_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KickUserRequest.ProtoReflect.Descriptor instead.
+func (*KickUserRequest) Descriptor() ([]byte, []int) {
+	return file_im_v1_im_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *KickUserRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *KickUserRequest) GetConnId() string {
+	if x != nil {
+		return x.ConnId
+	}
+	return ""
+}
+
+func (x *KickUserRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type KickUserResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kicked        bool                   `protobuf:"varint,1,opt,name=kicked,proto3" json:"kicked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KickUserResponse) Reset() {
+	*x = KickUserResponse{}
+	mi := &file_im_v1_im_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KickUserResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KickUserResponse) ProtoMessage() {}
+
+func (x *KickUserResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_im_v1_im_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KickUserResponse.ProtoReflect.Descriptor instead.
+func (*KickUserResponse) Descriptor() ([]byte, []int) {
+	return file_im_v1_im_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *KickUserResponse) GetKicked() bool {
+	if x != nil {
+		return x.Kicked
+	}
+	return false
+}
+
 var File_im_v1_im_proto protoreflect.FileDescriptor
 
 const file_im_v1_im_proto_rawDesc = "" +
@@ -246,12 +350,19 @@ const file_im_v1_im_proto_rawDesc = "" +
 	"\n" +
 	"latest_seq\x18\x02 \x01(\x03R\tlatestSeq\"2\n" +
 	"\x12PushNotifyResponse\x12\x1c\n" +
-	"\tdelivered\x18\x01 \x01(\bR\tdelivered2T\n" +
+	"\tdelivered\x18\x01 \x01(\bR\tdelivered\"[\n" +
+	"\x0fKickUserRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x17\n" +
+	"\aconn_id\x18\x02 \x01(\tR\x06connId\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"*\n" +
+	"\x10KickUserResponse\x12\x16\n" +
+	"\x06kicked\x18\x01 \x01(\bR\x06kicked2T\n" +
 	"\fLogicService\x12D\n" +
-	"\vSendMessage\x12\x19.im.v1.SendMessageRequest\x1a\x1a.im.v1.SendMessageResponse2W\n" +
+	"\vSendMessage\x12\x19.im.v1.SendMessageRequest\x1a\x1a.im.v1.SendMessageResponse2\x94\x01\n" +
 	"\x12GatewayPushService\x12A\n" +
 	"\n" +
-	"PushNotify\x12\x18.im.v1.PushNotifyRequest\x1a\x19.im.v1.PushNotifyResponseB Z\x1ego-im-v2/internal/pb/imv1;imv1b\x06proto3"
+	"PushNotify\x12\x18.im.v1.PushNotifyRequest\x1a\x19.im.v1.PushNotifyResponse\x12;\n" +
+	"\bKickUser\x12\x16.im.v1.KickUserRequest\x1a\x17.im.v1.KickUserResponseB Z\x1ego-im-v2/internal/pb/imv1;imv1b\x06proto3"
 
 var (
 	file_im_v1_im_proto_rawDescOnce sync.Once
@@ -265,20 +376,24 @@ func file_im_v1_im_proto_rawDescGZIP() []byte {
 	return file_im_v1_im_proto_rawDescData
 }
 
-var file_im_v1_im_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_im_v1_im_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_im_v1_im_proto_goTypes = []any{
 	(*SendMessageRequest)(nil),  // 0: im.v1.SendMessageRequest
 	(*SendMessageResponse)(nil), // 1: im.v1.SendMessageResponse
 	(*PushNotifyRequest)(nil),   // 2: im.v1.PushNotifyRequest
 	(*PushNotifyResponse)(nil),  // 3: im.v1.PushNotifyResponse
+	(*KickUserRequest)(nil),     // 4: im.v1.KickUserRequest
+	(*KickUserResponse)(nil),    // 5: im.v1.KickUserResponse
 }
 var file_im_v1_im_proto_depIdxs = []int32{
 	0, // 0: im.v1.LogicService.SendMessage:input_type -> im.v1.SendMessageRequest
 	2, // 1: im.v1.GatewayPushService.PushNotify:input_type -> im.v1.PushNotifyRequest
-	1, // 2: im.v1.LogicService.SendMessage:output_type -> im.v1.SendMessageResponse
-	3, // 3: im.v1.GatewayPushService.PushNotify:output_type -> im.v1.PushNotifyResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	4, // 2: im.v1.GatewayPushService.KickUser:input_type -> im.v1.KickUserRequest
+	1, // 3: im.v1.LogicService.SendMessage:output_type -> im.v1.SendMessageResponse
+	3, // 4: im.v1.GatewayPushService.PushNotify:output_type -> im.v1.PushNotifyResponse
+	5, // 5: im.v1.GatewayPushService.KickUser:output_type -> im.v1.KickUserResponse
+	3, // [3:6] is the sub-list for method output_type
+	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -295,7 +410,7 @@ func file_im_v1_im_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_v1_im_proto_rawDesc), len(file_im_v1_im_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

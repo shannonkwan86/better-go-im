@@ -26,3 +26,13 @@ func (s *GatewayPushServer) PushNotify(_ context.Context, req *imv1.PushNotifyRe
 	})
 	return &imv1.PushNotifyResponse{Delivered: delivered}, nil
 }
+
+// KickUser 仅当本地连接的 conn_id 精确匹配时才踢下线，防跨机延迟指令误踢新连接。
+func (s *GatewayPushServer) KickUser(_ context.Context, req *imv1.KickUserRequest) (*imv1.KickUserResponse, error) {
+	reason := req.GetReason()
+	if reason == "" {
+		reason = "logged in from another gateway"
+	}
+	kicked := s.hub.KickUserByConnID(req.GetUserId(), req.GetConnId(), reason)
+	return &imv1.KickUserResponse{Kicked: kicked}, nil
+}

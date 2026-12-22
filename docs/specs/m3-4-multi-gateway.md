@@ -1,6 +1,6 @@
 # M3.4 多网关分布式路由、直推与接入调度
 
-**2026-12-22 · 已定稿（待实现）**　本阶段在 M3.3（单 `Gateway` + 单 `Logic`）基础上引入 Redis 在线路由与活跃节点表，跑通 **2+ `Gateway` + 1 `Logic` + 1 Redis** 的真实分布式闭环；压测与性能优化留待 M4。
+**2026-12-22 · 已实现**　已完成 **2+ `Gateway` + 1 `Logic` + 1 Redis** 的真实分布式闭环，并通过 `go vet ./...`、`go test -race -count=1 ./...` 与真实三进程 `SIGTERM` 先摘除优雅停机验证；压测与性能优化留待 M4。
 
 [架构选型 ADR-007](../adr/007-multi-gateway-redis-routing.md) · [前置规约 M3.3](m3-3-gateway-logic-split.md) · [面试复习](../interview/05-microservices-and-distributed.md)
 

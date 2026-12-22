@@ -11,27 +11,28 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	imv1 "go-im-v2/internal/pb/imv1"
+	"go-im-v2/internal/route"
 	"go-im-v2/internal/rpc"
 	"go-im-v2/internal/service"
 	"go-im-v2/internal/store"
 )
 
 const (
-	defaultLogicHTTPAddr    = ":8080"
-	defaultLogicGRPCAddr    = ":9080"
-	defaultGatewayGRPCAddr  = "127.0.0.1:9081"
-	defaultMySQLDSN         = "root:root@tcp(127.0.0.1:3307)/go_im_v2?parseTime=true&loc=Local"
-	defaultShutdownTimeout  = 5 * time.Second
+	defaultLogicHTTPAddr   = ":8080"
+	defaultLogicGRPCAddr   = ":9080"
+	defaultRedisAddr       = "127.0.0.1:6380"
+	defaultMySQLDSN        = "root:root@tcp(127.0.0.1:3307)/go_im_v2?parseTime=true&loc=Local"
+	defaultShutdownTimeout = 5 * time.Second
 )
 
 func main() {
 	httpAddr := envOrDefault("LOGIC_HTTP_ADDR", defaultLogicHTTPAddr)
 	grpcAddr := envOrDefault("LOGIC_GRPC_ADDR", defaultLogicGRPCAddr)
-	gwGRPCAddr := envOrDefault("GATEWAY_GRPC_ADDR", defaultGatewayGRPCAddr)
+	redisAddr := envOrDefault("IM_REDIS_ADDR", defaultRedisAddr)
 	dsn := envOrDefault("IM_MYSQL_DSN", defaultMySQLDSN)
 
 	initCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -42,13 +43,20 @@ func main() {
 	}
 	defer st.Close()
 
-	gwConn, err := grpc.NewClient(gwGRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		log.Fatalf("[logic] dial gateway grpc failed: %v", err)
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := rdb.Ping(pingCtx).Err(); err != nil {
+		cancelPing()
+		log.Fatalf("[logic] connect redis %s failed: %v", redisAddr, err)
 	}
-	defer gwConn.Close()
+	cancelPing()
+	defer rdb.Close()
 
-	dispatcher := rpc.NewNotifyDispatcher(imv1.NewGatewayPushServiceClient(gwConn), 0, 0, 0)
+	routeStore := route.NewRedisStore(rdb, route.DefaultNodeTTL, route.DefaultRouteTTL)
+	gwPool := rpc.NewGatewayClientPool()
+	defer gwPool.CloseAll()
+
+	dispatcher := rpc.NewRoutedNotifyDispatcher(routeStore, gwPool, 0, 0, 0)
 	chatSvc := service.NewChatService(dispatcher, st)
 
 	grpcSrv := grpc.NewServer()
@@ -61,6 +69,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/messages", service.NewSyncHandler(st))
+	mux.HandleFunc("/dispatch", service.NewDispatchHandler(routeStore))
 	httpSrv := &http.Server{
 		Addr:              httpAddr,
 		Handler:           mux,
@@ -68,13 +77,13 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[logic] gRPC listening on %s (gateway=%s)", grpcAddr, gwGRPCAddr)
+		log.Printf("[logic] gRPC listening on %s (redis=%s)", grpcAddr, redisAddr)
 		if err := grpcSrv.Serve(grpcLis); err != nil {
 			log.Fatalf("[logic] grpc server error: %v", err)
 		}
 	}()
 	go func() {
-		log.Printf("[logic] HTTP listening on %s (/messages)", httpAddr)
+		log.Printf("[logic] HTTP listening on %s (/messages, /dispatch)", httpAddr)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("[logic] http server error: %v", err)
 		}

@@ -21,6 +21,10 @@ func (f *fakePushClient) PushNotify(ctx context.Context, in *imv1.PushNotifyRequ
 	return f.fn(ctx, in)
 }
 
+func (f *fakePushClient) KickUser(_ context.Context, _ *imv1.KickUserRequest, _ ...grpc.CallOption) (*imv1.KickUserResponse, error) {
+	return &imv1.KickUserResponse{}, nil
+}
+
 func TestNotifyDispatcher_QueueFullDropsWithoutBlocking(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
