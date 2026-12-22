@@ -51,7 +51,7 @@ message SendMessageResponse {
 }
 ```
 
-- **事务外通知**：`Logic` 在 MySQL 事务提交成功、且确认是首次写入（`!duplicated`）后，再异步或带独立短超时调用 `GatewayPushService.PushNotify`。通知失败只记录日志，绝不回滚已提交消息，也不影响返回给 `Gateway` 的成功 `seq`。
+- **事务外异步通知**：`Logic` 在 MySQL 事务提交成功、且确认是首次写入（`!duplicated`）后，立刻给发件人返回成功 `seq`，同时将通知投递到全局有界 `chan`（固定 `N` 个 worker 协程池）异步调用 `GatewayPushService.PushNotify`。单次通知使用独立后台 `ctx` 派生短超时（默认 `1s`，不复用请求 `ctx`）。队列满时 `select ... default` 非阻塞丢弃并记日志/计数，绝不阻塞 ACK 返回，通知失败不回滚已提交消息，靠接收方 Notify-Pull 补齐。
 
 ### 3.2 `GatewayPushService`（Logic → Gateway）
 
@@ -105,14 +105,37 @@ message PushNotifyResponse {
    - 闭包内使用 `context.WithoutCancel(ctx)` 配合独立写库超时，避免首个调用方断连取消其他等待者的写入；每个等待者拿到权威结果后仍独立核对内容冲突。
    - **明确边界**：`singleflight` 不能承担正确性（多实例或重启后失效），正确性始终由第 1、2 层保证。
 
-## 5. 优雅停机与连接生命周期
+## 5. 并发模型、满载保护与已知局限
+
+### 5.1 Gateway 侧上行并发模型（每连接生产者-消费者）
+
+- **结构**：每个 WebSocket 连接持有独立的 `chatCh`（有界队列，如容量 `16`）与 `1` 个 `sendWorker` 协程。
+- **解耦心跳**：`readPump` 收到 `chat` 后非阻塞写入 `chatCh` 并立刻回到 `ReadMessage()`，保证 `Ping/Pong` 心跳保活不被下游 gRPC 延迟阻塞。
+- **串行保序与隔离**：单连接内由 `sendWorker` 串行调用 `LogicService.SendMessage`（带单次 `3s` 超时），天然保住同连接正常发送的落库顺序，且单个发狂客户端不会抢占其他连接的 worker。
+- **满载 Fast-Fail**：`select { case chatCh <- pkt: ... default: }` 队列满时绝不阻塞 `readPump`，立即给该连接回 `{type:"error", msg_id, error:"busy"}`。
+- **退出清理**：连接断开关闭 `c.done` 时，`sendWorker` 监听 `c.done` 退出，不留僵尸协程。
+
+### 5.2 Logic 侧下行通知模型（全局有界 Worker 池）
+
+- **结构**：全局有界 `chan` + 固定 `N` 个 worker 协程消费并调用 `GatewayPushService.PushNotify`（每次独立 `1s` 超时）。
+- **防关闭竞态**：用小锁 + `closed bool` 保护入队与关闭，防止优雅停机强停阶段向已关闭 `chan` 发送导致 `panic`。
+- **满载策略**：队列满时非阻塞丢弃并记日志/计数，不反压核心写库与 ACK 链路。
+
+### 5.3 已知局限与后续演进（M4 / 后续阶段）
+
+1. **Gateway 出口无全局硬并发上限**：每连接 1 个 `sendWorker` 可防单连接发狂，但万级正常连接同秒并发仍可能压垮 `Logic`；后续可在出口加全局 semaphore 或在 `Logic` 加限流熔断。
+2. **Logic 强杀/崩溃会丢失内存队列里的 `notify`**：仅影响实时性，不影响正确性（数据已入 MySQL，靠 Notify-Pull 补齐）；若需强保实时性再上 Outbox 或 MQ。
+3. **极端超时并发重发仍可能乱序**：`msg1` 超时后客户端/重连并发重发 `msg1` 与 `msg2` 可能被 `msg2` 抢先落库；后续由客户端按 ACK 串行推进或服务端会话序号解决。
+4. **每连接多占 1 个 goroutine 与小 buffer**：当前规模内存开销极小且代码最直白；压测真打痛后再演进为按 `user_id` 哈希分片的 worker 池。
+
+## 6. 优雅停机与连接生命周期
 
 两个进程均需监听 `SIGINT` / `SIGTERM` 并按顺序收尾（借鉴旧版 `go-im` 的停机实践）：
 
-- **`cmd/gateway`**：停止接收新 WS/gRPC 请求 → `grpcServer.GracefulStop()`（带超时兜底 `Stop()`）→ 关闭本地所有 WS 连接 → 关闭到 `Logic` 的 gRPC Client 连接。
-- **`cmd/logic`**：停止接收新 HTTP/gRPC 请求 → `httpServer.Shutdown` 与 `grpcServer.GracefulStop()`（带超时兜底）→ 等待在途异步通知收敛（如有）→ 关闭 `Gateway` gRPC Client 与 MySQL 连接池。
+- **`cmd/gateway`**：停止接收新 WS/gRPC 请求 → `grpcServer.GracefulStop()`（带超时兜底 `Stop()`）→ 关闭本地所有 WS 连接（触发各连接 `sendWorker` 退出）→ 关闭到 `Logic` 的 gRPC Client 连接。
+- **`cmd/logic`**：停止接收新 HTTP/gRPC 请求 → `httpServer.Shutdown` 与 `grpcServer.GracefulStop()`（等待在途 `SendMessage` 返回，带超时兜底）→ 关闭异步通知派发器（置 `closed` + `close(ch)`）→ `wg.Wait()` 带超时排空剩余通知，超时则 `cancel()` 立即打断在途 `PushNotify` RPC → 关闭 `Gateway` gRPC Client 与 MySQL 连接池。
 
-## 6. 实施模块划分与验收清单
+## 7. 实施模块划分与验收清单
 
 建议按以下 4 个独立逻辑模块依次实现并原子提交（每模块遵循 `AGENTS.md` 验收门禁）：
 
@@ -135,4 +158,5 @@ message PushNotifyResponse {
 | 并发重发降压 | 同一 `from_user + msg_id` 并发请求经 `singleflight` 归并，只产生一次有效写库与一次 `PushNotify` |
 | `Logic → Gateway` 通知失败 | `Gateway` 不可达或用户离线时，`PushNotify` 失败不回滚 MySQL，发件人仍收到成功 `ack`，接收方重连或周期兜底靠 `GET /messages` 补齐 |
 | 明确业务失败 | 缺 `msg_id` 或缺 `to` 直接返回对应错误码，不进入写库，不返回 `result_unknown` |
-| 优雅停机 | 发送 `SIGTERM` 后，两个进程在超时内干净退出，无 goroutine 泄漏与 `-race` 告警 |
+| 满载 Fast-Fail | 单连接 `chatCh` 打满时，`readPump` 不阻塞且返回 `busy`，心跳仍正常；`Logic` 通知队列打满时直接丢弃且不阻塞发件人 ACK |
+| 优雅停机 | 发送 `SIGTERM` 后，两个进程按顺序排空并在超时内干净退出，关闭后入队不 panic，无 goroutine 泄漏与 `-race` 告警 |
