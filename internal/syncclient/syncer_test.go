@@ -474,3 +474,22 @@ func TestSyncer_CloseCancelsAndWaits(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncer_DefaultFetchTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeFetcher{handler: func(ctx context.Context, _ string, _ int64, _ int) (service.SyncResponse, error) {
+			<-ctx.Done()
+			return service.SyncResponse{}, ctx.Err()
+		}}
+		s := New(Config{UserID: "bob", Cooldown: time.Minute}, f, NewMemoryInbox("bob", 100))
+		defer s.Close()
+		s.Notify(105)
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		got := s.Snapshot()
+		if got.Syncing || got.LocalSeq != 100 || got.LatestSeq != 105 || got.ConsecutiveFailures != 1 || got.CooldownUntil.IsZero() {
+			t.Fatalf("expected timeout and cooldown without cursor advance: %+v", got)
+		}
+	})
+}

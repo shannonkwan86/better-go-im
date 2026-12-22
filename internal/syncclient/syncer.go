@@ -9,6 +9,7 @@ import (
 
 const (
 	defaultPageLimit        = 50
+	defaultFetchTimeout     = 5 * time.Second
 	defaultCoalesceWindow   = 50 * time.Millisecond
 	defaultPeriodicInterval = 60 * time.Second
 	defaultRetryInitial     = 1 * time.Second
@@ -23,6 +24,7 @@ const (
 type Config struct {
 	UserID           string
 	PageLimit        int
+	FetchTimeout     time.Duration // 每次分页请求的超时，非正值使用默认值。
 	CoalesceWindow   time.Duration
 	PeriodicInterval time.Duration
 	RetryInitial     time.Duration
@@ -39,6 +41,7 @@ func DefaultConfig(userID string) Config {
 	return Config{
 		UserID:           userID,
 		PageLimit:        defaultPageLimit,
+		FetchTimeout:     defaultFetchTimeout,
 		CoalesceWindow:   defaultCoalesceWindow,
 		PeriodicInterval: defaultPeriodicInterval,
 		RetryInitial:     defaultRetryInitial,
@@ -88,6 +91,9 @@ type Syncer struct {
 func New(cfg Config, fetcher PageFetcher, inbox InboxStore) *Syncer {
 	if cfg.PageLimit <= 0 {
 		cfg.PageLimit = defaultPageLimit
+	}
+	if cfg.FetchTimeout <= 0 {
+		cfg.FetchTimeout = defaultFetchTimeout
 	}
 	if cfg.RandFloat == nil {
 		cfg.RandFloat = rand.Float64
@@ -253,7 +259,10 @@ func (s *Syncer) runSync() {
 			return
 		}
 
-		resp, err := s.fetcher.FetchPage(s.ctx, s.cfg.UserID, afterSeq, s.cfg.PageLimit)
+		// 每页和每次重试单独计时，Close 仍可通过父上下文提前取消。
+		fetchCtx, cancel := context.WithTimeout(s.ctx, s.cfg.FetchTimeout)
+		resp, err := s.fetcher.FetchPage(fetchCtx, s.cfg.UserID, afterSeq, s.cfg.PageLimit)
+		cancel()
 		if err == nil {
 			err = s.inbox.SavePage(resp.Messages, resp.NextSeq)
 		}

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,4 +186,47 @@ func TestE2E_OfflineAndReconnect_ForcePullCatchesUp(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool {
 		return inbox.Cursor() == lastSeq && len(inbox.Messages()) == 5
 	}, "reconnect pull catches up all 5 messages across pages")
+}
+
+func TestHTTPFetchTimeoutRetry(t *testing.T) {
+	for _, stage := range []string{"headers", "body"} {
+		t.Run(stage, func(t *testing.T) {
+			var calls atomic.Int32
+			cancelled := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if after := r.URL.Query().Get("after_seq"); after != "100" {
+					t.Errorf("request used cursor %q, want 100", after)
+				}
+				if calls.Add(1) == 1 {
+					if stage == "body" {
+						fmt.Fprint(w, `{"messages":[`)
+						w.(http.Flusher).Flush()
+					}
+					<-r.Context().Done()
+					close(cancelled)
+					return
+				}
+				fmt.Fprint(w, `{"messages":[{"to":"bob","seq":101,"content":"ok"}],"next_seq":101,"has_more":false}`)
+			}))
+			defer srv.Close()
+
+			cfg := syncclient.Config{UserID: "bob", FetchTimeout: 200 * time.Millisecond, MaxRetries: 1}
+			inbox := syncclient.NewMemoryInbox("bob", 100)
+			s := syncclient.New(cfg, syncclient.NewHTTPFetcher(srv.URL, nil), inbox)
+			defer s.Close()
+			s.Notify(101)
+			waitForCondition(t, 2*time.Second, func() bool {
+				state := s.Snapshot()
+				return !state.Syncing && state.LocalSeq == 101 && state.ConsecutiveFailures == 0
+			}, "retry after stalled "+stage)
+			select {
+			case <-cancelled:
+			case <-time.After(time.Second):
+				t.Fatal("first HTTP request was not cancelled")
+			}
+			if calls.Load() != 2 || len(inbox.Messages()) != 1 || inbox.Cursor() != 101 {
+				t.Fatalf("calls=%d messages=%+v cursor=%d", calls.Load(), inbox.Messages(), inbox.Cursor())
+			}
+		})
+	}
 }
