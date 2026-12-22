@@ -1,6 +1,6 @@
 # M3.3 Gateway 与 Logic 独立进程拆分（gRPC）
 
-**2026-12-22 · 已定稿（待实现）**　本阶段完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，验证跨进程超时、`result_unknown`、三层幂等与优雅停机；多 `Gateway`、Redis 在线路由与跨机踢人留待 M3.4，压测与性能优化留待 M4。
+**2026-12-22 · 已实现**　已完成单 `Gateway` 与单 `Logic` 的进程拆分与内部 gRPC 通信闭环，并在隔离 MySQL 库通过 `go vet ./...`、`go test -race -count=1 ./...` 与双进程 `SIGTERM` 优雅停机验证；多 `Gateway`、Redis 在线路由与跨机踢人留待 M3.4，压测与性能优化留待 M4。
 
 [架构选型 ADR-006](../adr/006-gateway-logic-split.md) · [面试复习](../interview/05-microservices-and-distributed.md) · [M3.2 通知与增量同步](m3-2-notify-pull.md)
 
