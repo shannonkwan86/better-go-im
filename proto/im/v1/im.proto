@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package im.v1;
+
+option go_package = "go-im-v2/internal/pb/imv1;imv1";
+
+// LogicService 由 Logic 进程提供，供 Gateway 转发上行私聊消息。
+service LogicService {
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+}
+
+message SendMessageRequest {
+  string from_user = 1; // 由 Gateway 从已鉴权连接填充，忽略客户端伪造的 from
+  string msg_id    = 2; // 发送者维度幂等键，1..64 字节
+  string to_user   = 3;
+  string content   = 4;
+}
+
+message SendMessageResponse {
+  int64 seq = 1; // 接收方收件箱递增 seq
+}
+
+// GatewayPushService 由 Gateway 进程提供，供 Logic 异步下推在线通知。
+service GatewayPushService {
+  rpc PushNotify(PushNotifyRequest) returns (PushNotifyResponse);
+}
+
+message PushNotifyRequest {
+  string user_id    = 1;
+  int64  latest_seq = 2;
+}
+
+message PushNotifyResponse {
+  bool delivered = 1; // 仅作可观测性反馈；false（离线/队列满）不是错误
+}
