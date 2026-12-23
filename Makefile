@@ -7,7 +7,7 @@ export GATEWAY_PUBLIC_WS_ADDR GATEWAY_ADVERTISE_GRPC_ADDR
 
 .PHONY: help build logic gateway server proto test-up test-down test check
 help:
-	@echo 'make build | logic | gateway | server | proto | check | test-down'
+	@echo 'make build | logic | gateway | server | proto | check | test-down | up | down'
 build:
 	go build -o bin/ ./cmd/...
 logic gateway server:
@@ -22,3 +22,13 @@ test: test-up
 	go test -race -count=1 ./...
 check: test
 	go vet ./...
+
+.PHONY: image up down
+image:
+	CGO_ENABLED=0 GOOS=linux go build -o bin/linux/ ./cmd/logic ./cmd/gateway
+	docker build -t go-im-v2:local .
+up: image
+	docker compose -f compose.demo.yml up -d --wait
+	@curl --retry 20 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:18080/dispatch
+down:
+	docker compose -f compose.demo.yml down

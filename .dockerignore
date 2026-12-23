@@ -1,0 +1,7 @@
+**
+!bin/
+bin/*
+!bin/linux/
+bin/linux/*
+!bin/linux/logic
+!bin/linux/gateway
