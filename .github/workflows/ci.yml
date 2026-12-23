@@ -1,0 +1,20 @@
+name: verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make build verify
+      - if: failure()
+        run: |
+          docker compose -f compose.test.yml logs --tail 100
+          docker compose -f compose.demo.yml logs --tail 100
+      - if: always()
+        run: make down test-down
