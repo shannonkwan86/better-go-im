@@ -10,7 +10,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const defaultTestRedisAddr = "127.0.0.1:6380"
+const defaultTestRedisAddr = "127.0.0.1:6381"
 
 func openTestRedisStore(t *testing.T, nodeTTL, routeTTL time.Duration) *RedisStore {
 	t.Helper()

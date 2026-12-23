@@ -1,0 +1,25 @@
+name: go-im-v2-test
+services:
+  mysql-test:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: go_im_v2_test
+    ports: ["127.0.0.1:3308:3306"]
+    tmpfs: [/var/lib/mysql]
+    volumes:
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-proot", "go_im_v2_test", "-e", "SELECT inbox_seq FROM messages LIMIT 0"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  redis-test:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6381:6379"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

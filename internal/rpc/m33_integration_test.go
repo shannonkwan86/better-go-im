@@ -26,7 +26,7 @@ import (
 	"go-im-v2/internal/store"
 )
 
-const defaultTestDSN = "root:root@tcp(127.0.0.1:3307)/go_im_v2?parseTime=true&loc=Local"
+const defaultTestDSN = "root:root@tcp(127.0.0.1:3308)/go_im_v2_test?parseTime=true&loc=Local"
 
 // slowSaveStore 用于在真实 MySQL 前注入可控延迟，模拟 Gateway 超时但 Logic 最终提交的场景。
 type slowSaveStore struct {

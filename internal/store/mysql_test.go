@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const defaultTestDSN = "root:root@tcp(127.0.0.1:3307)/go_im_v2?parseTime=true&loc=Local"
+const defaultTestDSN = "root:root@tcp(127.0.0.1:3308)/go_im_v2_test?parseTime=true&loc=Local"
 
 func openTestMySQLStore(t *testing.T) *MySQLStore {
 	t.Helper()

@@ -28,7 +28,7 @@ import (
 	"go-im-v2/internal/store"
 )
 
-const defaultTestRedisAddr = "127.0.0.1:6380"
+const defaultTestRedisAddr = "127.0.0.1:6381"
 
 // faultyRouteStore 在真实 RedisStore 外层支持按需注入故障或模拟 Refresh 返回 false。
 type faultyRouteStore struct {
