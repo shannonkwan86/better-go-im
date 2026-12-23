@@ -1,0 +1,16 @@
+# 本地配置，仅保留根目录示例
+.env
+.env.*
+!/.env.example
+
+# Go 构建与测试产物
+/bin/
+/gateway
+/logic
+/server
+*.test
+/coverage.out
+/coverage.html
+
+# 本地日志
+*.log
