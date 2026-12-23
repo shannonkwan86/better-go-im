@@ -30,6 +30,8 @@ image:
 up: image
 	docker compose -f compose.demo.yml up -d --wait
 	@curl --retry 20 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:18080/dispatch
+	@curl -fsS http://127.0.0.1:18080/dashboard | grep -q "活跃网关"
+	@for i in $$(seq 1 20); do curl -fsS http://127.0.0.1:18080/metrics | grep -qx "im_gateways 2" && exit 0; sleep 1; done; exit 1
 down:
 	docker compose -f compose.demo.yml down
 

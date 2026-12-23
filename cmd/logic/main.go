@@ -68,6 +68,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	registerMonitor(mux, routeStore, dispatcher)
 	mux.HandleFunc("/messages", service.NewSyncHandler(st))
 	mux.HandleFunc("/dispatch", service.NewDispatchHandler(routeStore))
 	httpSrv := &http.Server{
