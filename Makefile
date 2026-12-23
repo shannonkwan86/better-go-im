@@ -7,7 +7,7 @@ export GATEWAY_PUBLIC_WS_ADDR GATEWAY_ADVERTISE_GRPC_ADDR
 
 .PHONY: help build logic gateway server proto test-up test-down test check
 help:
-	@echo 'make build | logic | gateway | server | proto | check | test-down | up | down'
+	@echo 'make build | logic | gateway | server | proto | check | test-down | up | demo | bench | verify | down'
 build:
 	go build -o bin/ ./cmd/...
 logic gateway server:
@@ -32,3 +32,11 @@ up: image
 	@curl --retry 20 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:18080/dispatch
 down:
 	docker compose -f compose.demo.yml down
+
+.PHONY: demo bench verify
+demo:
+	go run ./cmd/demo
+bench:
+	go run ./cmd/demo -c 20 -n 100
+verify: check up
+	$(MAKE) demo
